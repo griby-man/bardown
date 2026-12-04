@@ -1882,9 +1882,9 @@ index 1f52480..0ad2b23 100644
 +  /// Creates the overlay toggled by bind_settings. Override to replace the built-in settings UI.
 +  virtual std::unique_ptr<ui::ImGuiDialog> CreateSettingsOverlay();
 +
-+  /// What bind_settings does: opens the settings overlay, or closes it. A dialog that wants to close
-+  /// itself calls this deferred (CallInUIThreadDeferred), not from inside its own draw.
-+  void ToggleSettingsOverlay();
++  /// What bind_settings does: opens the settings overlay, or closes it. Override to close with an
++  /// animation; this one is at once. Call it deferred (CallInUIThreadDeferred), not from a draw.
++  virtual void ToggleSettingsOverlay();
 +  bool IsSettingsOverlay(const ui::ImGuiDialog* dialog) const {
 +    return dialog && settings_overlay_.get() == dialog;
 +  }
@@ -1941,3 +1941,252 @@ index b94fe9e..64f2e83 100644
    rex::ui::RegisterBind("bind_achievements", "F7", "Toggle achievements overlay", [this] {
      if (achievements_overlay_) {
        achievements_overlay_.reset();
+diff --git a/include/rex/ui/imgui_keys.h b/include/rex/ui/imgui_keys.h
+new file mode 100644
+index 0000000..b7bb18e
+--- /dev/null
++++ b/include/rex/ui/imgui_keys.h
+@@ -0,0 +1,122 @@
++/**
++ * @file        rex/ui/imgui_keys.h
++ *
++ * @brief       ImGui key to VirtualKey, for overlays that capture a key for a bind.
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++#pragma once
++
++#include <cstdint>
++
++#include <imgui.h>
++#include <rex/ui/virtual_key.h>
++
++namespace rex::ui {
++
++/// The VirtualKey an ImGui key press stands for, VirtualKey::kNone when there isn't one.
++inline VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
++  using VK = rex::ui::VirtualKey;
++  if (key >= ImGuiKey_A && key <= ImGuiKey_Z) {
++    return static_cast<VK>(static_cast<uint16_t>(VK::kA) + (key - ImGuiKey_A));
++  }
++  if (key >= ImGuiKey_0 && key <= ImGuiKey_9) {
++    return static_cast<VK>(static_cast<uint16_t>(VK::k0) + (key - ImGuiKey_0));
++  }
++  if (key >= ImGuiKey_F1 && key <= ImGuiKey_F24) {
++    return static_cast<VK>(static_cast<uint16_t>(VK::kF1) + (key - ImGuiKey_F1));
++  }
++  if (key >= ImGuiKey_Keypad0 && key <= ImGuiKey_Keypad9) {
++    return static_cast<VK>(static_cast<uint16_t>(VK::kNumpad0) + (key - ImGuiKey_Keypad0));
++  }
++  switch (key) {
++    case ImGuiKey_Space:
++      return VK::kSpace;
++    case ImGuiKey_Enter:
++      return VK::kReturn;
++    case ImGuiKey_Escape:
++      return VK::kEscape;
++    case ImGuiKey_Tab:
++      return VK::kTab;
++    case ImGuiKey_Backspace:
++      return VK::kBack;
++    case ImGuiKey_Delete:
++      return VK::kDelete;
++    case ImGuiKey_Insert:
++      return VK::kInsert;
++    case ImGuiKey_Home:
++      return VK::kHome;
++    case ImGuiKey_End:
++      return VK::kEnd;
++    case ImGuiKey_PageUp:
++      return VK::kPrior;
++    case ImGuiKey_PageDown:
++      return VK::kNext;
++    case ImGuiKey_LeftArrow:
++      return VK::kLeft;
++    case ImGuiKey_RightArrow:
++      return VK::kRight;
++    case ImGuiKey_UpArrow:
++      return VK::kUp;
++    case ImGuiKey_DownArrow:
++      return VK::kDown;
++    case ImGuiKey_LeftShift:
++    case ImGuiKey_RightShift:
++      return VK::kShift;
++    case ImGuiKey_LeftCtrl:
++    case ImGuiKey_RightCtrl:
++      return VK::kControl;
++    case ImGuiKey_LeftAlt:
++    case ImGuiKey_RightAlt:
++      return VK::kMenu;
++    case ImGuiKey_CapsLock:
++      return VK::kCapital;
++    case ImGuiKey_NumLock:
++      return VK::kNumLock;
++    case ImGuiKey_ScrollLock:
++      return VK::kScroll;
++    case ImGuiKey_PrintScreen:
++      return VK::kSnapshot;
++    case ImGuiKey_Pause:
++      return VK::kPause;
++    case ImGuiKey_GraveAccent:
++      return VK::kOem3;
++    case ImGuiKey_Minus:
++      return VK::kOemMinus;
++    case ImGuiKey_Equal:
++      return VK::kOemPlus;
++    case ImGuiKey_LeftBracket:
++      return VK::kOem4;
++    case ImGuiKey_RightBracket:
++      return VK::kOem6;
++    case ImGuiKey_Backslash:
++      return VK::kOem5;
++    case ImGuiKey_Semicolon:
++      return VK::kOem1;
++    case ImGuiKey_Apostrophe:
++      return VK::kOem7;
++    case ImGuiKey_Comma:
++      return VK::kOemComma;
++    case ImGuiKey_Period:
++      return VK::kOemPeriod;
++    case ImGuiKey_Slash:
++      return VK::kOem2;
++    case ImGuiKey_KeypadDecimal:
++      return VK::kDecimal;
++    case ImGuiKey_KeypadDivide:
++      return VK::kDivide;
++    case ImGuiKey_KeypadMultiply:
++      return VK::kMultiply;
++    case ImGuiKey_KeypadSubtract:
++      return VK::kSubtract;
++    case ImGuiKey_KeypadAdd:
++      return VK::kAdd;
++    case ImGuiKey_KeypadEnter:
++      return VK::kReturn;
++    default:
++      return VK::kNone;
++  }
++}
++
++}  // namespace rex::ui
+diff --git a/src/ui/overlay/settings_overlay.cpp b/src/ui/overlay/settings_overlay.cpp
+--- a/src/ui/overlay/settings_overlay.cpp
++++ b/src/ui/overlay/settings_overlay.cpp
+@@ -14,6 +14,7 @@
+ #include <rex/string.h>
+ #include <rex/string/numeric.h>
+ #include <rex/ui/keybinds.h>
++#include <rex/ui/imgui_keys.h>
+ #include <imgui.h>
+ 
+ #include <algorithm>
+@@ -53,109 +54,6 @@
+   return style.lifecycle_unknown;
+ }
+ 
+-static rex::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
+-  using VK = rex::ui::VirtualKey;
+-  if (key >= ImGuiKey_A && key <= ImGuiKey_Z) {
+-    return static_cast<VK>(static_cast<uint16_t>(VK::kA) + (key - ImGuiKey_A));
+-  }
+-  if (key >= ImGuiKey_0 && key <= ImGuiKey_9) {
+-    return static_cast<VK>(static_cast<uint16_t>(VK::k0) + (key - ImGuiKey_0));
+-  }
+-  if (key >= ImGuiKey_F1 && key <= ImGuiKey_F24) {
+-    return static_cast<VK>(static_cast<uint16_t>(VK::kF1) + (key - ImGuiKey_F1));
+-  }
+-  if (key >= ImGuiKey_Keypad0 && key <= ImGuiKey_Keypad9) {
+-    return static_cast<VK>(static_cast<uint16_t>(VK::kNumpad0) + (key - ImGuiKey_Keypad0));
+-  }
+-  switch (key) {
+-    case ImGuiKey_Space:
+-      return VK::kSpace;
+-    case ImGuiKey_Enter:
+-      return VK::kReturn;
+-    case ImGuiKey_Escape:
+-      return VK::kEscape;
+-    case ImGuiKey_Tab:
+-      return VK::kTab;
+-    case ImGuiKey_Backspace:
+-      return VK::kBack;
+-    case ImGuiKey_Delete:
+-      return VK::kDelete;
+-    case ImGuiKey_Insert:
+-      return VK::kInsert;
+-    case ImGuiKey_Home:
+-      return VK::kHome;
+-    case ImGuiKey_End:
+-      return VK::kEnd;
+-    case ImGuiKey_PageUp:
+-      return VK::kPrior;
+-    case ImGuiKey_PageDown:
+-      return VK::kNext;
+-    case ImGuiKey_LeftArrow:
+-      return VK::kLeft;
+-    case ImGuiKey_RightArrow:
+-      return VK::kRight;
+-    case ImGuiKey_UpArrow:
+-      return VK::kUp;
+-    case ImGuiKey_DownArrow:
+-      return VK::kDown;
+-    case ImGuiKey_LeftShift:
+-    case ImGuiKey_RightShift:
+-      return VK::kShift;
+-    case ImGuiKey_LeftCtrl:
+-    case ImGuiKey_RightCtrl:
+-      return VK::kControl;
+-    case ImGuiKey_LeftAlt:
+-    case ImGuiKey_RightAlt:
+-      return VK::kMenu;
+-    case ImGuiKey_CapsLock:
+-      return VK::kCapital;
+-    case ImGuiKey_NumLock:
+-      return VK::kNumLock;
+-    case ImGuiKey_ScrollLock:
+-      return VK::kScroll;
+-    case ImGuiKey_PrintScreen:
+-      return VK::kSnapshot;
+-    case ImGuiKey_Pause:
+-      return VK::kPause;
+-    case ImGuiKey_GraveAccent:
+-      return VK::kOem3;
+-    case ImGuiKey_Minus:
+-      return VK::kOemMinus;
+-    case ImGuiKey_Equal:
+-      return VK::kOemPlus;
+-    case ImGuiKey_LeftBracket:
+-      return VK::kOem4;
+-    case ImGuiKey_RightBracket:
+-      return VK::kOem6;
+-    case ImGuiKey_Backslash:
+-      return VK::kOem5;
+-    case ImGuiKey_Semicolon:
+-      return VK::kOem1;
+-    case ImGuiKey_Apostrophe:
+-      return VK::kOem7;
+-    case ImGuiKey_Comma:
+-      return VK::kOemComma;
+-    case ImGuiKey_Period:
+-      return VK::kOemPeriod;
+-    case ImGuiKey_Slash:
+-      return VK::kOem2;
+-    case ImGuiKey_KeypadDecimal:
+-      return VK::kDecimal;
+-    case ImGuiKey_KeypadDivide:
+-      return VK::kDivide;
+-    case ImGuiKey_KeypadMultiply:
+-      return VK::kMultiply;
+-    case ImGuiKey_KeypadSubtract:
+-      return VK::kSubtract;
+-    case ImGuiKey_KeypadAdd:
+-      return VK::kAdd;
+-    case ImGuiKey_KeypadEnter:
+-      return VK::kReturn;
+-    default:
+-      return VK::kNone;
+-  }
+-}
+-
+ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
+   auto& registry = rex::cvar::GetRegistry();
+ 
