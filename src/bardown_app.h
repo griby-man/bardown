@@ -150,21 +150,28 @@ class BardownApp : public rex::ReXApp {
     InConfig(config, "native_renderer", &on);
     return on;
   }
+  struct Default {
+    const char* key;
+    const char* value;
+    bool late;  // registered by the graphics plugin
+  };
+  // gpu_plugin isn't here: it follows native_renderer
+  static constexpr Default kDefaults[] = {
+      {"mnk_mode", "true", false},
+      {"render_target_path_vulkan", "fsi", true},
+      {"readback_resolve", "auto", true},
+      {"vulkan_readback_resolve", "true", true},
+      {"resolution_scale", "2", true},
+  };
+  // what the F1 menu's Default puts back
+  static std::string OurDefault(const std::string& key) {
+    const auto* d = std::find_if(std::begin(kDefaults), std::end(kDefaults), [&](const Default& x) { return key == x.key; });
+    return d == std::end(kDefaults) ? std::string() : d->value;
+  }
   void Defaults(const std::filesystem::path& config) {
-    struct Default {
-      const char* key;
-      const char* value;
-      bool late;  // registered by the graphics plugin
-    };
-    const Default kDefaults[] = {
-        {"gpu_plugin", NativeRenderer(config) ? "native" : "xenos", false},
-        {"mnk_mode", "true", false},
-        {"render_target_path_vulkan", "fsi", true},
-        {"readback_resolve", "auto", true},
-        {"vulkan_readback_resolve", "true", true},
-        {"resolution_scale", "2", true},
-    };
-    for (const auto& d : kDefaults) {
+    std::vector<Default> all(std::begin(kDefaults), std::end(kDefaults));
+    all.push_back({"gpu_plugin", NativeRenderer(config) ? "native" : "xenos", false});
+    for (const auto& d : all) {
       if (SetByPlayer(config, d.key)) continue;
       if (d.key == std::string_view("resolution_scale") &&
           (SetByPlayer(config, "draw_resolution_scale_x") || SetByPlayer(config, "draw_resolution_scale_y")))
@@ -257,23 +264,25 @@ class BardownApp : public rex::ReXApp {
     // deferred, so the menu isn't deleted inside its own draw; and only if it's still the open one (F1 may have
     // closed it, or a new one opened, in between)
     using Dialog = const rex::ui::ImGuiDialog*;
-    return bardown::f1::Create(
-        imgui_drawer(), f1_fonts_,
-        {[this](Dialog menu) {
-           app_context().CallInUIThreadDeferred([this, menu] {
-             if (IsSettingsOverlay(menu)) ToggleSettingsOverlay();
-           });
-         },
-         [this](Dialog menu) {
-           app_context().CallInUIThreadDeferred([this, menu] {
-             if (!IsSettingsOverlay(menu)) return;
-             ToggleSettingsOverlay();
-             bardown::f1::OpenClassicOnce();
-             ToggleSettingsOverlay();
-           });
-         },
-         config_path()});
+    auto menu = bardown::f1::Create(imgui_drawer(), f1_fonts_,
+                                    {[this](Dialog menu) {
+                                       app_context().CallInUIThreadDeferred([this, menu] {
+                                         if (IsSettingsOverlay(menu)) rex::ReXApp::ToggleSettingsOverlay();
+                                       });
+                                     },
+                                     config_path(), &OurDefault});
+    f1_menu_ = menu.get();
+    return menu;
   }
+  // F1 or Guide with the menu open: closes it the way B does, so a key being bound can be F1
+  void ToggleSettingsOverlay() override {
+    if (IsSettingsOverlay(f1_menu_)) {
+      bardown::f1::Dismiss(f1_menu_);
+      return;
+    }
+    rex::ReXApp::ToggleSettingsOverlay();
+  }
+  rex::ui::ImGuiDialog* f1_menu_ = nullptr;  // only ever compared, or used while IsSettingsOverlay says it's open
   void OnConfigureStyle(ImGuiStyle& style, rex::ui::Style& ui_style) override {
     rex::ReXApp::OnConfigureStyle(style, ui_style);
     style.ScaleAllSizes(OverlayScale());
@@ -307,6 +316,7 @@ class BardownApp : public rex::ReXApp {
   void OnCreateDialogs(rex::ui::ImGuiDrawer*) override {
     const auto* bind = rex::cvar::GetFlagInfo("bind_settings");
     if (bind && bind->source == rex::cvar::Source::kDefault) rex::cvar::SetFlagByName("bind_settings", "F1");
+    bardown::f1::WatchPadButton([this] { app_context().CallInUIThreadDeferred([this] { ToggleSettingsOverlay(); }); });
     // under renderdoc: F11 captures the frame on screen (renderdoc's own keys don't reach a wayland window)
 #if defined(__linux__)
     if (bardown::RenderDocApi())

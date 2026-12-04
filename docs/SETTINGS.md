@@ -1,10 +1,27 @@
 # Settings
 
-F1 opens them over the game. There's a search box. Most changes apply right away; the ones that need a
-restart say so.
+F1 opens them over the game, drawn like one of NHL 14's own menus. On a pad, Guide opens them too (or the
+touchpad on a PlayStation pad, Share on a newer Xbox one), and the game never sees that press. Under Steam,
+Guide usually brings up Steam's overlay instead, so use one of the others there.
 
-Only what you change gets saved, in `bardown.toml` next to the program. Delete a line (or the file) to
-go back to defaults.
+| | Keyboard | Pad |
+|---|---|---|
+| Pick a setting | up / down | d-pad or left stick |
+| Change it | left / right, Enter | left / right, A |
+| Back to the default | Del | Y |
+| Flip pages | Q / E | LB / RB |
+| Back out, close | Esc | B |
+
+Numbers and text can be typed (Enter, the value, Enter). A key binding takes the next key you press; for
+the pad's keys, hold Shift, Ctrl or Alt with it to bind the combo. Most changes apply right away; the ones
+that need a restart say so.
+
+Picture, Display, Sound and Controls have the everyday stuff. NHL 14 has the game's own tuning values in
+folders, Advanced has the rest, and `/` searches both. `settings_classic = true` gets you the runtime's
+plain list instead.
+
+Changes are saved as you make them, in `bardown.toml` next to the program, and only what you changed
+goes in there. Default in the menu takes the line out again; so does deleting it (or the file).
 
 ## The picture
 

@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <vector>
 
 struct ImFont;
@@ -40,16 +42,26 @@ void LoadFonts(Fonts& fonts, ImFontAtlas* atlas, const std::filesystem::path& ga
                const unsigned char* fallback, size_t fallback_size);
 
 struct Hooks {
-  // both are called from inside the menu's own draw with the menu itself; the caller defers them
-  std::function<void(const rex::ui::ImGuiDialog*)> close;    // Esc
-  std::function<void(const rex::ui::ImGuiDialog*)> classic;  // swap to the full settings list
-  std::filesystem::path config;   // where changes are saved when the menu closes
+  // called from inside the menu's own draw with the menu itself; the caller defers it
+  std::function<void(const rex::ui::ImGuiDialog*)> close;
+  std::filesystem::path config;  // where each change is saved as it's made
+  // bardown's own default for a setting, empty where it has none (the runtime's stands)
+  std::function<std::string(const std::string&)> fallback;
 };
 
 // settings_classic: F1 opens the runtime's full list instead
 bool Classic();
-// the next Classic() answers true once (the menu's "All settings" row)
-void OpenClassicOnce();
+
+// the pad's own button for the menu: Guide, the PS touchpad or Share. the runtime never hands those to the game,
+// so opening the menu can't also press something in it. toggle runs on the thread that pumps SDL events
+void WatchPadButton(std::function<void()> toggle);
+
+// held while settings are added to the runtime's list (the tweak thread) and while the menu reads it: the list
+// moves when it grows, and what it hands out points into it
+std::mutex& RegistryLock();
+
+// F1 or Guide with the menu open: closes it the way B does. nothing while a key is being bound (F1 may be the key)
+void Dismiss(rex::ui::ImGuiDialog* menu);
 
 std::unique_ptr<rex::ui::ImGuiDialog> Create(rex::ui::ImGuiDrawer* drawer, const Fonts& fonts, Hooks hooks);
 

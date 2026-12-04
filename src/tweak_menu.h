@@ -16,6 +16,8 @@
 #include <unordered_set>
 
 #include <rex/cvar.h>
+
+#include "f1_menu.h"
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/xmemory.h>
@@ -158,6 +160,7 @@ inline void StartTweakMenu(rex::Runtime* runtime) {
       const int n = tweak_menu::Count(m);
       if (n > 1000 && n == last) {
         if (++steady >= 4) {
+          std::lock_guard lock(f1::RegistryLock());
           tweak_menu::Register(m);
           return;
         }

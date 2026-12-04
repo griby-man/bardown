@@ -72,7 +72,7 @@ defaults:
 | LB / RB | 1 / 3 |
 | Start / Back | Enter or X / Tab or Z |
 
-Rebind anything under F1, Keybinds. F3 shows frame times, backtick opens a console, F8 saves the last 10
+Rebind anything under F1, Controls, Keys for the pad. F3 shows frame times, backtick opens a console, F8 saves the last 10
 seconds of audio to `logs/` (useful for sound bug reports).
 
 ### Mods
