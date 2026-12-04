@@ -58,7 +58,7 @@ Extract both files:
 python3 bigextract.py extract game/cacheboot.big out nhlng
 ```
 
-To look inside, [`tools/analysis/tdb.py`](../tools/analysis/tdb.py) lists the tables, dumps records and
+To look inside, [`tools/tdb.py`](../tools/tdb.py) lists the tables, dumps records and
 finds where a piece of text lives:
 
 ```sh
