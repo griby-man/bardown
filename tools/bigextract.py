@@ -100,10 +100,15 @@ def entries(d):
 
 def safe_path(root, path):
     # names come from the file: nothing may land outside <dir>
+    # ':' too: on Windows "C:" in a part switches drives
     p = PurePosixPath(path)
-    if p.is_absolute() or '..' in p.parts or not p.parts:
+    if p.is_absolute() or not p.parts or any(part == '..' or ':' in part for part in p.parts):
         raise BadArchive(f"refusing path {path!r}")
-    return root.joinpath(*p.parts)
+    base = root.resolve()
+    out = base.joinpath(*p.parts).resolve()
+    if base not in out.parents:  # a symlink already under <dir> pointing elsewhere
+        raise BadArchive(f"refusing path {path!r}")
+    return out
 
 
 def keep(path, flt):
