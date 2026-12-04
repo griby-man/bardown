@@ -1822,3 +1822,52 @@ index 23645ef..a12ee06 100644
    switch (present_result) {
      case VK_SUCCESS:
        return PaintResult::kPresented;
+diff --git a/src/filesystem/entry.cpp b/src/filesystem/entry.cpp
+index 163c257..5f0df52 100644
+--- a/src/filesystem/entry.cpp
++++ b/src/filesystem/entry.cpp
+@@ -136,6 +136,10 @@ bool Entry::Delete() {
+ }
+ 
+ X_STATUS Entry::Rename(const std::filesystem::path& file_path) {
++  // a rename moves the host file, so a read-only device can't allow it any more than a delete
++  if (is_read_only()) {
++    return X_STATUS_ACCESS_DENIED;
++  }
+   // Store the string so split path string_views remain valid.
+   const std::string path_str = rex::path_to_utf8(file_path);
+   std::vector<std::string_view> path_parts = rex::string::utf8_split_path(path_str);
+diff --git a/src/filesystem/virtual_file_system.cpp b/src/filesystem/virtual_file_system.cpp
+index a1b4dad..357d100 100644
+--- a/src/filesystem/virtual_file_system.cpp
++++ b/src/filesystem/virtual_file_system.cpp
+@@ -217,14 +217,22 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry, const std::string_view p
+ 
+   auto base_path = rex::string::utf8_find_base_guest_path(path);
+   if (!base_path.empty()) {
+-    parent_entry = !root_entry ? ResolvePath(base_path) : root_entry->ResolvePath(base_path);
+-    if (!parent_entry) {
+-      *out_action = FileAction::kDoesNotExist;
+-      return X_STATUS_NO_SUCH_FILE;
++    // the whole path first: a device that layers folders (bardown's mods over cache:) can only answer for a
++    // file, its parent folder comes from one layer
++    if (!root_entry) {
++      entry = ResolvePath(path);
++    }
++    if (entry) {
++      parent_entry = entry->parent();
++    } else {
++      parent_entry = !root_entry ? ResolvePath(base_path) : root_entry->ResolvePath(base_path);
++      if (!parent_entry) {
++        *out_action = FileAction::kDoesNotExist;
++        return X_STATUS_NO_SUCH_FILE;
++      }
++      auto file_name = rex::string::utf8_find_name_from_guest_path(path);
++      entry = parent_entry->GetChild(file_name);
+     }
+-
+-    auto file_name = rex::string::utf8_find_name_from_guest_path(path);
+-    entry = parent_entry->GetChild(file_name);
+   } else {
+     entry = !root_entry ? ResolvePath(path) : root_entry->GetChild(path);
+   }
