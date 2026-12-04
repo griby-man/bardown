@@ -1871,3 +1871,73 @@ index a1b4dad..357d100 100644
    } else {
      entry = !root_entry ? ResolvePath(path) : root_entry->GetChild(path);
    }
+diff --git a/include/rex/rex_app.h b/include/rex/rex_app.h
+index 1f52480..0ad2b23 100644
+--- a/include/rex/rex_app.h
++++ b/include/rex/rex_app.h
+@@ -222,6 +222,19 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
+   /// built-in achievement UI. Returning nullptr disables the overlay.
+   virtual std::unique_ptr<ui::ImGuiDialog> CreateAchievementsOverlay();
+ 
++  /// Creates the overlay toggled by bind_settings. Override to replace the built-in settings UI.
++  virtual std::unique_ptr<ui::ImGuiDialog> CreateSettingsOverlay();
++
++  /// What bind_settings does: opens the settings overlay, or closes it. A dialog that wants to close
++  /// itself calls this deferred (CallInUIThreadDeferred), not from inside its own draw.
++  void ToggleSettingsOverlay();
++  bool IsSettingsOverlay(const ui::ImGuiDialog* dialog) const {
++    return dialog && settings_overlay_.get() == dialog;
++  }
++
++  /// The config file "save" writes to.
++  const std::filesystem::path& config_path() const { return config_path_; }
++
+   /// Creates the achievement notification UI. Override to replace the
+   /// built-in toast renderer. Returning nullptr disables notifications.
+   virtual std::unique_ptr<ui::AchievementNotificationDialog> CreateAchievementNotificationDialog();
+@@ -305,7 +318,7 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
+   std::shared_ptr<LogCaptureSink> log_sink_;
+   std::unique_ptr<ui::DebugOverlayDialog> debug_overlay_;
+   std::unique_ptr<ui::ConsoleDialog> console_overlay_;
+-  std::unique_ptr<ui::SettingsDialog> settings_overlay_;
++  std::unique_ptr<ui::ImGuiDialog> settings_overlay_;
+   std::unique_ptr<ui::ImGuiDialog> achievements_overlay_;
+   std::shared_ptr<ui::AchievementNotificationDialog> achievement_notification_;
+   uint64_t achievement_notification_listener_ = 0;
+diff --git a/src/ui/rex_app.cpp b/src/ui/rex_app.cpp
+index b94fe9e..64f2e83 100644
+--- a/src/ui/rex_app.cpp
++++ b/src/ui/rex_app.cpp
+@@ -61,6 +61,17 @@ ReXApp::ReXApp(ui::WindowedAppContext& ctx, std::string_view name, PPCImageInfo
+                std::string_view usage)
+     : WindowedApp(ctx, name, usage), ppc_info_(ppc_info) {}
+ 
++std::unique_ptr<ui::ImGuiDialog> ReXApp::CreateSettingsOverlay() {
++  return std::make_unique<ui::SettingsDialog>(imgui_drawer_.get(), config_path_);
++}
++
++void ReXApp::ToggleSettingsOverlay() {
++  if (settings_overlay_)
++    settings_overlay_.reset();
++  else if (imgui_drawer_)
++    settings_overlay_ = CreateSettingsOverlay();
++}
++
+ std::unique_ptr<ui::ImGuiDialog> ReXApp::CreateAchievementsOverlay() {
+   if (!runtime_ || !runtime_->kernel_state() || !imgui_drawer_ || !immediate_drawer_) {
+     return nullptr;
+@@ -409,13 +420,7 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
+       console_overlay_ = std::make_unique<ui::ConsoleDialog>(imgui_drawer_.get(), log_sink_);
+     }
+   });
+-  rex::ui::RegisterBind("bind_settings", "F4", "Toggle settings overlay", [this] {
+-    if (settings_overlay_) {
+-      settings_overlay_.reset();
+-    } else {
+-      settings_overlay_ = std::make_unique<ui::SettingsDialog>(imgui_drawer_.get(), config_path_);
+-    }
+-  });
++  rex::ui::RegisterBind("bind_settings", "F4", "Toggle settings overlay", [this] { ToggleSettingsOverlay(); });
+   rex::ui::RegisterBind("bind_achievements", "F7", "Toggle achievements overlay", [this] {
+     if (achievements_overlay_) {
+       achievements_overlay_.reset();
