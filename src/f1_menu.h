@@ -60,8 +60,11 @@ void WatchPadButton(std::function<void()> toggle);
 // moves when it grows, and what it hands out points into it
 std::mutex& RegistryLock();
 
-// F1 or Guide with the menu open: closes it the way B does. nothing while a key is being bound (F1 may be the key)
+// F1 or Guide with the menu open: closes it the way B does. nothing while a key is being bound
 void Dismiss(rex::ui::ImGuiDialog* menu);
+
+// the menu is waiting for the key to bind: the runtime's own keys (F3, F8, backtick...) shouldn't fire
+bool BindingKey(const rex::ui::ImGuiDialog* menu);
 
 std::unique_ptr<rex::ui::ImGuiDialog> Create(rex::ui::ImGuiDrawer* drawer, const Fonts& fonts, Hooks hooks);
 

@@ -282,6 +282,12 @@ class BardownApp : public rex::ReXApp {
     }
     rex::ReXApp::ToggleSettingsOverlay();
   }
+  // ImGui sees every key before this, so a key being bound still reaches the menu; it just doesn't also run
+  // whatever the runtime has on it
+  void OnKeyDown(rex::ui::KeyEvent& e) override {
+    if (IsSettingsOverlay(f1_menu_) && bardown::f1::BindingKey(f1_menu_)) return;
+    rex::ui::ProcessKeyEvent(e);
+  }
   rex::ui::ImGuiDialog* f1_menu_ = nullptr;  // only ever compared, or used while IsSettingsOverlay says it's open
   void OnConfigureStyle(ImGuiStyle& style, rex::ui::Style& ui_style) override {
     rex::ReXApp::OnConfigureStyle(style, ui_style);

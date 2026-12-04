@@ -447,6 +447,7 @@ class Menu final : public rex::ui::ImGuiDialog {
   void Dismiss() {
     if (!capture_) Close();
   }
+  bool BindingKey() const { return capture_; }
 
  protected:
   void OnDraw(ImGuiIO& io) override;
@@ -1140,6 +1141,8 @@ void WatchPadButton(std::function<void()> toggle) {
 }
 
 void Dismiss(rex::ui::ImGuiDialog* menu) { static_cast<Menu*>(menu)->Dismiss(); }
+
+bool BindingKey(const rex::ui::ImGuiDialog* menu) { return static_cast<const Menu*>(menu)->BindingKey(); }
 
 std::mutex& RegistryLock() { return registry_lock; }
 
