@@ -25,6 +25,7 @@
 #include <rex/ui/keybinds.h>
 #include <rex/system/xmemory.h>
 
+#include "f1_menu.h"
 #include "first_run.h"
 
 REXCVAR_DECLARE(bool, vsync_display);
@@ -236,6 +237,42 @@ class BardownApp : public rex::ReXApp {
     ImFont* font = atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(kOverlayFont), int(kOverlayFontSize),
                                                16.0f * OverlayScale(), &cfg);
     if (font) ImGui::GetIO().FontDefault = font;
+    // the F1 menu's lettering comes off the disc. fonts are built before the game folder is settled, so this is
+    // the folder saved last time: on the very first start the menu uses Roboto
+    std::filesystem::path game = rex::cvar::GetFlagByName("game_data_root");
+    if (!game.empty() && game.is_relative()) game = config_path().parent_path() / game;
+    // laid out in the overlay's own units (physical pixels x 96 / dpi, as ImGuiDrawer sets DisplaySize), baked
+    // at screen pixels
+    float height = 0, density = 1;
+    if (window()) {
+      density = float(window()->GetDpi()) / float(window()->GetMediumDpi());
+      height = float(window()->GetActualPhysicalHeight()) / density;
+    }
+    bardown::f1::LoadFonts(f1_fonts_, atlas, game, height, density, kOverlayFont, kOverlayFontSize);
+  }
+  bardown::f1::Fonts f1_fonts_;
+
+  std::unique_ptr<rex::ui::ImGuiDialog> CreateSettingsOverlay() override {
+    if (bardown::f1::Classic() || !f1_fonts_.Ready()) return rex::ReXApp::CreateSettingsOverlay();
+    // deferred, so the menu isn't deleted inside its own draw; and only if it's still the open one (F1 may have
+    // closed it, or a new one opened, in between)
+    using Dialog = const rex::ui::ImGuiDialog*;
+    return bardown::f1::Create(
+        imgui_drawer(), f1_fonts_,
+        {[this](Dialog menu) {
+           app_context().CallInUIThreadDeferred([this, menu] {
+             if (IsSettingsOverlay(menu)) ToggleSettingsOverlay();
+           });
+         },
+         [this](Dialog menu) {
+           app_context().CallInUIThreadDeferred([this, menu] {
+             if (!IsSettingsOverlay(menu)) return;
+             ToggleSettingsOverlay();
+             bardown::f1::OpenClassicOnce();
+             ToggleSettingsOverlay();
+           });
+         },
+         config_path()});
   }
   void OnConfigureStyle(ImGuiStyle& style, rex::ui::Style& ui_style) override {
     rex::ReXApp::OnConfigureStyle(style, ui_style);
