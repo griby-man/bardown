@@ -16,7 +16,6 @@
 
 #include <rex/audio/sdl/sdl_audio_driver.h>
 #include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem.h>
 #include <rex/filesystem/vfs.h>
 #include <rex/input/input_system.h>
@@ -39,6 +38,7 @@ extern const std::size_t kOverlayFontSize;
 #include "frame_capture.h"
 #include "load_watch.h"
 #include "mem_sampler.h"
+#include "mods.h"
 #include "rdoc_trigger.h"
 #include "script_input.h"
 #include "tweak_menu.h"
@@ -296,7 +296,6 @@ class BardownApp : public rex::ReXApp {
     bardown::StartMemSampler(runtime());
     bardown::StartTweakMenu(runtime());
     bardown::native::Start(runtime(), home_.empty() ? user_data_root() : home_, game_data_root());
-    namespace fs = rex::filesystem;
     static constexpr const char* kMountPath = R"(\CACHE)";  // raw: "\C" is not an escape
 
     auto dir = cache_root() / "guest";
@@ -306,8 +305,10 @@ class BardownApp : public rex::ReXApp {
       REXLOG_ERROR("[bardown] cache: mkdir {} failed: {}", dir.string(), ec.message());
       return;
     }
-    auto device = std::make_unique<fs::HostPathDevice>(kMountPath, dir, /*read_only=*/false);
-    if (!device->Initialize() || !runtime()->file_system()->RegisterDevice(std::move(device))) {
+    const auto mods_dir = (home_.empty() ? user_data_root() : home_) / "mods";
+    std::filesystem::create_directories(mods_dir, ec);
+    auto device = bardown::mods::MountCache(kMountPath, dir, mods_dir);
+    if (!device || !runtime()->file_system()->RegisterDevice(std::move(device))) {
       REXLOG_ERROR("[bardown] cache: mount failed for {}", dir.string());
       return;
     }

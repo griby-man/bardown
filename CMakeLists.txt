@@ -26,6 +26,7 @@ set(BARDOWN_SOURCES
     src/main.cpp
     src/kernel_stubs.cpp
     src/create_player_fix.cpp
+    src/mods.cpp
     src/load_watch.cpp
     src/anim_capture.cpp
     src/sound_capture.cpp
