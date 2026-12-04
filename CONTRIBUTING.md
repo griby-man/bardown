@@ -14,6 +14,13 @@ Check it's the base disc first (title ID `454109BE`, no title update). Nothing e
 No disc images, `default.xex`, `.big` files, extracted assets or anything from `generated/`, in PRs or
 issues. Screenshots and short clips are fine. PRs with game data get closed.
 
+## Mods and tools
+
+Mods and rosters are edited game data too, so they don't go here either. Share them somewhere else and link
+them; [docs/MODDING.md](docs/MODDING.md) has how to make one. Editors and other modding tools are welcome as
+projects of their own, and I'll link them. Fixes to the loader (`src/mods.cpp`) or `tools/bigextract.py` come
+here like any other change, with the `[mods]` lines from the log.
+
 ## Code
 
 - Build steps are in the [README](README.md#building).

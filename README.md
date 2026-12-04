@@ -16,7 +16,7 @@ Xbox's resolution by default.
 
 ![A game in progress at 3840x2160](docs/images/play.jpg)
 
-[Settings](docs/SETTINGS.md) | [The renderer](docs/RENDERER.md)
+[Settings](docs/SETTINGS.md) | [Mods](docs/MODDING.md) | [The renderer](docs/RENDERER.md)
 
 ## Where it's at
 
@@ -74,6 +74,13 @@ defaults:
 
 Rebind anything under F1, Keybinds. F3 shows frame times, backtick opens a console, F8 saves the last 10
 seconds of audio to `logs/` (useful for sound bug reports).
+
+### Mods
+
+Drop a mod's folder into `mods` (next to `userdata` and `logs`), like `mods/my-roster/db/nhlng.db`. Mods load
+alphabetically, or in the order `mods/order.txt` lists, and the later one wins when two have the same file.
+[docs/MODDING.md](docs/MODDING.md) has how to make one. bardown only loads mods; rosters and editors are up to
+the community.
 
 ### Problems
 
@@ -155,7 +162,7 @@ then packed with `scripts/windows-zip.sh`.
 - `src/`: setup, settings, input; `src/native/` is the renderer
 - `sdk/`: my patches to the SDK and XenosRecomp
 - `scripts/`: dev launcher and release builds
-- `tools/`: scanners and dev tools
+- `tools/`: scanners and dev tools; `bigextract.py` gets files out of the archives for mods
 - `kiln/`: the banner and the play, drawn as code by kiln, my asset tool (`kiln build`)
 
 ## Spice
