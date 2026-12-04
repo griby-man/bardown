@@ -55,6 +55,7 @@ constexpr ImU32 kKey = Rgb(0xE9EEF4), kLegendText = Rgb(0xE4E4E4), kBrand = Rgb(
 constexpr ImU32 kPadA = Rgb(0x5E9A1A), kPadB = Rgb(0xC8281E), kPadY = Rgb(0xD9A400);
 
 constexpr std::string_view kTweaks = "NHL 14/";
+constexpr double kCloseTime = 0.15;
 constexpr std::string_view kKeybinds = "Input/Keybinds";
 
 bool StartsWith(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
@@ -586,7 +587,13 @@ class Menu final : public rex::ui::ImGuiDialog {
     edit_ = rex::cvar::GetFlagByName(row.cvar);
     edit_bad_ = false;
   }
-  void Close() { hooks_.close(this); }
+  // B, Esc, F1: the panel zooms out and fades, then the menu goes
+  void Close() {
+    if (closing_at_ < 0) closing_at_ = ImGui::GetTime();
+  }
+  // what was drawn from vertex v0 to v1, zoomed about the screen's middle,
+  // faded and dimmed: the opening and closing are the game's own (logs/live/f1/transition)
+  void Shape(int v0, int v1, float zoom, float alpha, float bright) const;
 
   void Input(ImGuiIO& io);
   void TypeInto(const ImGuiIO& io, std::string& text);
@@ -633,6 +640,8 @@ class Menu final : public rex::ui::ImGuiDialog {
   ImVec2 origin_;
   float s_ = 1;
   bool logged_atlas_ = false;
+  double opened_at_ = -1, closing_at_ = -1;
+  bool gone_ = false;
 };
 
 void Menu::Gradient(float x0, float y0, float x1, float y1, const ImU32* stops, int n) const {
@@ -640,6 +649,20 @@ void Menu::Gradient(float x0, float y0, float x1, float y1, const ImU32* stops, 
   for (int i = 0; i + 1 < n; ++i) {
     const float a = y0 + band * float(i), b = i + 2 == n ? y1 : a + band;
     dl_->AddRectFilledMultiColor(P(x0, a), P(x1, b), stops[i], stops[i], stops[i + 1], stops[i + 1]);
+  }
+}
+
+void Menu::Shape(int v0, int v1, float zoom, float alpha, float bright) const {
+  if (zoom == 1 && alpha == 1 && bright == 1) return;
+  const ImVec2 mid = {ImGui::GetIO().DisplaySize.x / 2, ImGui::GetIO().DisplaySize.y / 2};
+  for (int i = v0; i < v1; ++i) {
+    ImDrawVert& v = dl_->VtxBuffer[i];
+    v.pos = {mid.x + (v.pos.x - mid.x) * zoom, mid.y + (v.pos.y - mid.y) * zoom};
+    const auto channel = [&](int shift, float k) {
+      return ImU32(std::lround(float(v.col >> shift & 0xFF) * k)) << shift;
+    };
+    v.col = channel(IM_COL32_R_SHIFT, bright) | channel(IM_COL32_G_SHIFT, bright) | channel(IM_COL32_B_SHIFT, bright) |
+            channel(IM_COL32_A_SHIFT, alpha);
   }
 }
 
@@ -788,8 +811,10 @@ void Menu::Input(ImGuiIO& io) {
 }
 
 void Menu::OnDraw(ImGuiIO& io) {
-  if (pages_.empty()) {
-    Close();
+  if (gone_) return;
+  if (pages_.empty() || (closing_at_ >= 0 && ImGui::GetTime() - closing_at_ >= kCloseTime)) {
+    gone_ = true;
+    hooks_.close(this);
     return;
   }
   if (!logged_atlas_ && io.Fonts->TexData) {
@@ -810,19 +835,23 @@ void Menu::OnDraw(ImGuiIO& io) {
   dl_ = ImGui::GetWindowDrawList();
   s_ = io.DisplaySize.y / 1440.0f;
   origin_ = {(io.DisplaySize.x - S(2560)) / 2, 0};
+  const int dim0 = dl_->VtxBuffer.Size;
   dl_->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 170));
 
   page_ = std::clamp(page_, 0, int(pages_.size()) - 1);
   pick_ = std::clamp(pick_, 0, std::max(int(Rows().size()) - 1, 0));
-  Input(io);
+  if (closing_at_ < 0) Input(io);
 
   const Page& page = CurrentPage();
   std::vector<Row>& rows = Rows();
   pick_ = std::clamp(pick_, 0, std::max(int(rows.size()) - 1, 0));
 
   constexpr float L = 560, R = 2000, T = 150, B = 1190;
+  // what's drawn is marked in runs, for the opening and closing: the panel, what's on it, the legend
+  const int panel0 = dl_->VtxBuffer.Size, c0 = dl_->CmdBuffer.Size;
   // header strip with the trail: "SETTINGS / DISPLAY", "SETTINGS / NHL 14 / SKATING"
   Gradient(L, T, R, T + 92, kHeader, 3);
+  const int text0 = dl_->VtxBuffer.Size;
   std::string trail = "SETTINGS / ", last = Upper(page.name);
   if (!query_.empty() || !stack_.empty()) {
     trail += last + (stack_.size() > 1 && query_.empty() ? " / ... / " : " / ");
@@ -835,8 +864,10 @@ void Menu::OnDraw(ImGuiIO& io) {
     const std::string shown = query_ + (typing_ && std::fmod(ImGui::GetTime(), 1.0) < 0.5 ? "|" : " ");
     Text(f_.crumb, R - 80 - Width(f_.crumb, shown.c_str()), T + 26, kCrumbBold, shown.c_str());
   }
+  const int panel1 = dl_->VtxBuffer.Size;
   Gradient(L, T + 92, R, B, kPanel, 4);
   dl_->AddLine(P(L, B), P(R, B), kEdge, S(4));
+  const int text1 = dl_->VtxBuffer.Size;
 
   // pages: LB < Picture Display ... > RB, the open one bright and underlined
   const ImVec2 mouse = io.MousePos;
@@ -844,7 +875,7 @@ void Menu::OnDraw(ImGuiIO& io) {
     const ImVec2 a = P(x0, y0), b = P(x1, y1);
     return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y;
   };
-  const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !capture_ && !editing_;
+  const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !capture_ && !editing_ && closing_at_ < 0;
   float x = Key(L + 80, T + 140, pad_ ? "LB" : "Q") + 30;
   for (int i = 0; i < int(pages_.size()); ++i) {
     const bool on = i == page_;
@@ -874,7 +905,7 @@ void Menu::OnDraw(ImGuiIO& io) {
     const Row& row = rows[size_t(i)];
     const float top = top0 + pitch * float(i - top_);
     if (hit(L + 10, top - 3, R - 60, top + 48) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || click) &&
-        !editing_ && !capture_)
+        !editing_ && !capture_ && closing_at_ < 0)
       pick_ = i;
     const bool picked = i == pick_;
     if (picked) {
@@ -953,6 +984,7 @@ void Menu::OnDraw(ImGuiIO& io) {
     Text(f_.help, L + 80, hy + 22, kHelp, help.c_str(), R - L - 160);
   }
 
+  const int legend0 = dl_->VtxBuffer.Size;
   // legend and the bottom bar, full width like the game's, the legend from the screen's left edge
   const float sw = io.DisplaySize.x / s_, sx = -origin_.x / s_;
   Gradient(sx, 1205, sx + sw, 1278, kLegend, 3);
@@ -994,6 +1026,40 @@ void Menu::OnDraw(ImGuiIO& io) {
   }
   Gradient(sx, 1278, sx + sw, 1355, kBrandBar, 2);
   Text(f_.brand, sx + 190, 1290, kBrand, "bardown");
+
+  // opening (measured off the game's Visual Settings screen at 30 a second): the panel snaps in from 1.16 over
+  // two frames, what's on it shows on the fourth frame at 1.5 and settles to 1.0 by the twelfth, close to
+  // linear; the legend brightens from 61% to full, faster toward the end. closing: everything zooms out about
+  // the middle to ~1.4, ease-in, and fades, in 0.15 s
+  const double now = ImGui::GetTime();
+  if (opened_at_ < 0) opened_at_ = now;
+  const float t = float(now - opened_at_);
+  const auto ramp = [](float x) { return std::clamp(x, 0.0f, 1.0f); };
+  float panel_zoom = 1.16f - 0.16f * ramp(t / 0.066f);
+  float text_zoom = 1.5f - 0.5f * ramp((t - 0.133f) / 0.267f);
+  const float text_alpha = t < 0.133f ? 0.0f : 1.0f;
+  const float legend = 0.635f + 0.365f * ramp(t / 0.233f) * ramp(t / 0.233f);
+  float alpha = 1;
+  if (closing_at_ >= 0) {
+    const float u = ramp(float(now - closing_at_) / float(kCloseTime));
+    panel_zoom *= 1 + 0.6f * u * u * u;
+    text_zoom *= 1 + 0.6f * u * u * u;
+    alpha = 1 - u * u * (3 - 2 * u);
+  }
+  const int end = dl_->VtxBuffer.Size;
+  Shape(dim0, panel0, 1, alpha, 1);
+  Shape(panel0, text0, panel_zoom, alpha, 1);
+  Shape(text0, panel1, text_zoom, alpha * text_alpha, 1);
+  Shape(panel1, text1, panel_zoom, alpha, 1);
+  Shape(text1, legend0, text_zoom, alpha * text_alpha, 1);
+  Shape(legend0, end, 1, alpha, legend);
+  // clip rects (the row names') follow the text; never outside the screen
+  for (int i = c0; i < dl_->CmdBuffer.Size; ++i) {
+    ImVec4& r = dl_->CmdBuffer[i].ClipRect;
+    const float cx = io.DisplaySize.x / 2, cy = io.DisplaySize.y / 2;
+    r = {std::max(cx + (r.x - cx) * text_zoom, 0.0f), std::max(cy + (r.y - cy) * text_zoom, 0.0f),
+         std::min(cx + (r.z - cx) * text_zoom, io.DisplaySize.x), std::min(cy + (r.w - cy) * text_zoom, io.DisplaySize.y)};
+  }
 
   ImGui::End();
 }

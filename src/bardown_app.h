@@ -274,7 +274,7 @@ class BardownApp : public rex::ReXApp {
     f1_menu_ = menu.get();
     return menu;
   }
-  // F1 or Guide with the menu open: closes it the way B does, so a key being bound can be F1
+  // F1 or Guide with the menu open: it zooms out first, and closes itself after
   void ToggleSettingsOverlay() override {
     if (IsSettingsOverlay(f1_menu_)) {
       bardown::f1::Dismiss(f1_menu_);
