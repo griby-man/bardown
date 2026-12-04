@@ -4,6 +4,10 @@ What changed, newest first. Dates are when it landed.
 
 ## Unreleased
 
+- No more flicker on the splash screens and menus with VRR (G-SYNC, FreeSync). The front end runs at 30
+  frames a second, and a display that follows the game drops to 30 Hz, below what most panels can do; the
+  driver fills in on its own and many panels flicker while it does. bardown now sends each of those frames
+  to the screen twice, so the display stays at 60. Matches already run at 60 and aren't touched.
 - F1 opens a settings menu drawn like one of NHL 14's own screens, lettered in the game's fonts from your disc.
   Picture, Display, Sound and Controls hold what most people change. NHL 14 has the game's own tuning values in
   folders, Advanced has everything else, and `/` searches both. You can type a value, rebind a key, or put a

@@ -2190,3 +2190,293 @@ diff --git a/src/ui/overlay/settings_overlay.cpp b/src/ui/overlay/settings_overl
  void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
    auto& registry = rex::cvar::GetRegistry();
  
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -375,6 +375,9 @@
+   void RequestUIPaintFromUIThread();
+ 
+  protected:
++  // a subclass calls this first in its destructor: the thread below presents through it
++  void StopGuestOutputDoubling();
++
+   enum class PaintResult {
+     kPresented,
+     kPresentedSuboptimal,
+@@ -1051,6 +1054,15 @@
+ 
+   std::thread dxgi_ui_tick_thread_;
+ #endif  // XE_PLATFORM
++
++  // a game making fewer than ~40 frames a second gets each one presented a second time halfway to the next
++  // (DoubleGuestOutput); started by the first frame
++  void PresentGuestOutput();
++  void DoubleGuestOutput();
++  std::mutex doubling_mutex_;
++  std::condition_variable doubling_cv_;
++  bool doubling_stop_ = false;
++  std::thread doubling_thread_;
+ };
+ 
+ }  // namespace ui
+diff --git a/include/rex/ui/external_output.h b/include/rex/ui/external_output.h
+--- a/include/rex/ui/external_output.h
++++ b/include/rex/ui/external_output.h
+@@ -14,6 +14,8 @@
+ 
+ // how many frames the guest output has been given so far
+ uint64_t GuestOutputRefreshCount();
++// how many times a frame was presented again to keep a slow game's display at 60 or more
++uint64_t GuestOutputDoubleCount();
+ bool RefreshGuestOutputExternal(Presenter& presenter, uint32_t frontbuffer_width,
+                                 uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
+                                 uint32_t display_aspect_ratio_y,
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -284,6 +284,9 @@
+ namespace {
+ std::atomic<uint64_t> guest_output_refreshes{0};
+ std::atomic<int64_t> guest_output_last_refresh{0};  // steady clock, ns
++// time between the game's frames: the last gap, and a running average (ns)
++std::atomic<int64_t> guest_output_gap{0}, guest_output_interval{0};
++std::atomic<uint64_t> guest_output_doubles{0};
+ }  // namespace
+ 
+ // the game is handing over frames. the ui then repaints with each of them rather than on its own loop, which
+@@ -303,6 +306,7 @@
+   // No intrusive lifetime management must be performed from UI drawers - defer
+   // it if needed.
+   assert_false(is_executing_ui_drawers_);
++  StopGuestOutputDoubling();
+ 
+ #if REX_PLATFORM_WIN32
+   if (dxgi_ui_tick_thread_.joinable()) {
+@@ -573,6 +577,7 @@
+ 
+ 
+ uint64_t GuestOutputRefreshCount() { return guest_output_refreshes.load(std::memory_order_relaxed); }
++uint64_t GuestOutputDoubleCount() { return guest_output_doubles.load(std::memory_order_relaxed); }
+ 
+ namespace {
+ std::mutex external_frames_mutex;
+@@ -632,9 +637,15 @@
+       return false;
+     }
+     guest_output_active_last_refresh_ = true;
++    const int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
++    const int64_t gap = now - guest_output_last_refresh.load(std::memory_order_relaxed);
++    if (gap < 200'000'000) {
++      const int64_t avg = guest_output_interval.load(std::memory_order_relaxed);
++      guest_output_interval.store(avg ? avg + (gap - avg) / 8 : gap, std::memory_order_relaxed);
++      guest_output_gap.store(gap, std::memory_order_relaxed);
++    }
++    guest_output_last_refresh.store(now, std::memory_order_relaxed);
+     guest_output_refreshes.fetch_add(1, std::memory_order_relaxed);
+-    guest_output_last_refresh.store(std::chrono::steady_clock::now().time_since_epoch().count(),
+-                                    std::memory_order_relaxed);
+   } else {
+     // Request presenting a blank image if there was a true image previously,
+     // but not now.
+@@ -681,6 +692,16 @@
+     guest_output_mailbox_writable_ = (3 - last_acquired - guest_output_mailbox_writable_) % 3;
+   }
+ 
++  PresentGuestOutput();
++  {
++    std::lock_guard<std::mutex> lock(doubling_mutex_);
++    if (!doubling_thread_.joinable() && !doubling_stop_) doubling_thread_ = std::thread([this] { DoubleGuestOutput(); });
++  }
++  doubling_cv_.notify_one();
++  return is_active;
++}
++
++void Presenter::PresentGuestOutput() {
+   // Trigger the presentation on the host.
+   PaintResult paint_result = PaintResult::kNotPresented;
+   {
+@@ -713,8 +734,42 @@
+       host_gpu_loss_callback_(false, false);
+     }
+   }
++}
+ 
+-  return is_active;
++// a game at 30 (NHL 14's front end, cutscenes) would hold a VRR display at 30 Hz, below the range most panels
++// can do, where the driver repeats frames itself and many panels flicker. presenting each frame again halfway
++// to the next keeps the display at 60. a game at 60 never gets here: both the last gap and the average have
++// to be slow
++void Presenter::DoubleGuestOutput() {
++  constexpr int64_t kSlow = 25'000'000, kStalled = 100'000'000;
++  std::unique_lock<std::mutex> lock(doubling_mutex_);
++  uint64_t seen = guest_output_refreshes.load(std::memory_order_relaxed);
++  const auto changed = [&] { return doubling_stop_ || guest_output_refreshes.load(std::memory_order_relaxed) != seen; };
++  while (!doubling_stop_) {
++    doubling_cv_.wait(lock, changed);
++    if (doubling_stop_) break;
++    seen = guest_output_refreshes.load(std::memory_order_relaxed);
++    const int64_t gap = guest_output_gap.load(std::memory_order_relaxed);
++    const int64_t interval = guest_output_interval.load(std::memory_order_relaxed);
++    if (gap < kSlow || interval < kSlow || interval > kStalled) continue;
++    const std::chrono::steady_clock::time_point at{std::chrono::nanoseconds(
++        guest_output_last_refresh.load(std::memory_order_relaxed) + interval / 2)};
++    // a new frame first: the top of the loop takes it
++    if (doubling_cv_.wait_until(lock, at, changed)) continue;
++    lock.unlock();
++    guest_output_doubles.fetch_add(1, std::memory_order_relaxed);
++    PresentGuestOutput();
++    lock.lock();
++  }
++}
++
++void Presenter::StopGuestOutputDoubling() {
++  {
++    std::lock_guard<std::mutex> lock(doubling_mutex_);
++    doubling_stop_ = true;
++  }
++  doubling_cv_.notify_all();
++  if (doubling_thread_.joinable()) doubling_thread_.join();
+ }
+ 
+ void Presenter::SetGuestOutputPaintConfigFromUIThread(const GuestOutputPaintConfig& new_config) {
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -199,6 +199,7 @@
+ }
+ 
+ VulkanPresenter::~VulkanPresenter() {
++  StopGuestOutputDoubling();
+   // Destroy the swapchain after its images are not used for drawing anymore.
+   // This is a confusing part in Vulkan, as vkQueuePresentKHR doesn't signal a
+   // fence clearly indicating when it's safe to destroy a swapchain, so we
+@@ -2270,18 +2271,26 @@
+   // how often frames reach the window, every 10 s, and how evenly the game's own frames got there: shown
+   // again on the next present, or replaced before any present showed them (each is a visible hitch)
+   {
+-    static uint64_t presents = 0, repeats = 0, dropped = 0, last_frame = 0;
+-    static auto window_start = std::chrono::steady_clock::now();
++    static uint64_t presents = 0, repeats = 0, dropped = 0, doubled = 0, last_frame = 0, last_double = 0, slow = 0;
++    static auto window_start = std::chrono::steady_clock::now(), last_present = window_start;
+     ++presents;
++    // a display following the game (VRR) drops below its range when presents are this far apart
++    const auto presented = std::chrono::steady_clock::now();
++    if (presented - last_present > std::chrono::milliseconds(20)) ++slow;
++    last_present = presented;
+     const uint64_t frame = GuestOutputRefreshCount();
+-    if (frame == last_frame) ++repeats;
++    const uint64_t double_count = GuestOutputDoubleCount();
++    if (frame == last_frame) ++(double_count != last_double ? doubled : repeats);
+     else if (last_frame && frame > last_frame + 1) dropped += frame - last_frame - 1;
++    last_double = double_count;
+     last_frame = frame;
+     const auto now = std::chrono::steady_clock::now();
+     if (now - window_start >= std::chrono::seconds(10)) {
+-      REXLOG_INFO("[present] {:.0f} a second; game frames shown twice {}, never shown {}",
+-                  presents / std::chrono::duration<double>(now - window_start).count(), repeats, dropped);
+-      presents = repeats = dropped = 0;
++      REXLOG_INFO("[present] {:.0f} a second; game frames shown twice {}, never shown {}, sent twice to hold 60 {}, "
++                  "over 20 ms apart {}",
++                  presents / std::chrono::duration<double>(now - window_start).count(), repeats, dropped,
++                  doubled, slow);
++      presents = repeats = dropped = doubled = slow = 0;
+       window_start = now;
+     }
+   }
+diff --git a/include/rex/ui/external_output.h b/include/rex/ui/external_output.h
+--- a/include/rex/ui/external_output.h
++++ b/include/rex/ui/external_output.h
+@@ -16,6 +16,8 @@
+ uint64_t GuestOutputRefreshCount();
+ // how many times a frame was presented again to keep a slow game's display at 60 or more
+ uint64_t GuestOutputDoubleCount();
++// present_frame_limit as a number (0 = none), safe to read from any thread
++int PresentFrameLimit();
+ bool RefreshGuestOutputExternal(Presenter& presenter, uint32_t frontbuffer_width,
+                                 uint32_t frontbuffer_height, uint32_t display_aspect_ratio_x,
+                                 uint32_t display_aspect_ratio_y,
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -16,12 +16,15 @@
+ #include <mutex>
+ #include <condition_variable>
+ #include <cctype>
++#include <cstdlib>
++#include <string>
+ #include <utility>
+ 
+ #include <rex/assert.h>
+ #include <rex/cvar.h>
+ #include <rex/logging.h>
+ #include <rex/platform.h>
++#include <rex/ui/external_output.h>
+ #include <rex/ui/presenter.h>
+ #include <rex/ui/window.h>
+ 
+@@ -30,6 +33,8 @@
+ #include <ffx_api/ffx_upscale.h>
+ #endif
+ 
++REXCVAR_DECLARE(std::string, present_frame_limit);
++
+ REXCVAR_DEFINE_BOOL(host_present_from_non_ui_thread, true, "UI/Presenter",
+                     "Allow presentation from non-UI thread");
+ 
+@@ -579,6 +584,17 @@
+ uint64_t GuestOutputRefreshCount() { return guest_output_refreshes.load(std::memory_order_relaxed); }
+ uint64_t GuestOutputDoubleCount() { return guest_output_doubles.load(std::memory_order_relaxed); }
+ 
++// the setting is text written from the ui thread; presenting threads keep their own number, updated on change
++int PresentFrameLimit() {
++  static std::atomic<int> limit = [] {
++    rex::cvar::RegisterChangeCallback("present_frame_limit", [](std::string_view, std::string_view value) {
++      limit.store(std::atoi(std::string(value).c_str()), std::memory_order_relaxed);
++    });
++    return std::atoi(REXCVAR_GET(present_frame_limit).c_str());
++  }();
++  return limit.load(std::memory_order_relaxed);
++}
++
+ namespace {
+ std::mutex external_frames_mutex;
+ std::condition_variable external_frames_cv;
+@@ -752,6 +768,8 @@
+     const int64_t gap = guest_output_gap.load(std::memory_order_relaxed);
+     const int64_t interval = guest_output_interval.load(std::memory_order_relaxed);
+     if (gap < kSlow || interval < kSlow || interval > kStalled) continue;
++    // a frame limit below twice the game's rate leaves no room: the double would take the next frame's slot
++    if (const int limit = PresentFrameLimit(); limit > 0 && int64_t(limit) * interval < 2'000'000'000) continue;
+     const std::chrono::steady_clock::time_point at{std::chrono::nanoseconds(
+         guest_output_last_refresh.load(std::memory_order_relaxed) + interval / 2)};
+     // a new frame first: the top of the loop takes it
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -2248,14 +2248,7 @@
+   present_info.pResults = nullptr;
+   // the frame limit: wait out the rest of this frame's slot. a slot missed by more than one frame starts over
+   // rather than letting the next ones go out back to back
+-  // the setting is text written from the ui thread; this thread keeps its own number, updated on change
+-  static std::atomic<int> frame_limit = [] {
+-    rex::cvar::RegisterChangeCallback("present_frame_limit", [](std::string_view, std::string_view value) {
+-      frame_limit.store(std::atoi(std::string(value).c_str()), std::memory_order_relaxed);
+-    });
+-    return std::atoi(REXCVAR_GET(present_frame_limit).c_str());
+-  }();
+-  if (const int limit = frame_limit.load(std::memory_order_relaxed); limit > 0) {
++  if (const int limit = PresentFrameLimit(); limit > 0) {
+     static auto next = std::chrono::steady_clock::now();
+     const auto slot = std::chrono::nanoseconds(1'000'000'000 / limit);
+     const auto now = std::chrono::steady_clock::now();
+diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
+--- a/src/ui/d3d12/d3d12_presenter.cpp
++++ b/src/ui/d3d12/d3d12_presenter.cpp
+@@ -52,6 +52,7 @@
+ }  // namespace shaders
+ 
+ D3D12Presenter::~D3D12Presenter() {
++  StopGuestOutputDoubling();
+   // Await completion of the usage of everything before destroying anything.
+   // From most likely the latest to most likely the earliest to be signaled, so
+   // just one sleep will likely be needed.
