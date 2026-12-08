@@ -4,6 +4,11 @@ What changed, newest first. Dates are when it landed.
 
 ## Unreleased
 
+- Facial hair shows up in Create Player again, along with the eyebrows and skin tone you pick
+  ([#8](https://github.com/griby-man/bardown/issues/8)). The face there is built from layers, and the shader
+  translator got one step of the layer blend in the wrong order: each layer was added on top instead of
+  covering what was under it, so a dark beard on lighter skin all but vanished. 24 of the game's shaders had
+  the same mistake and all are fixed. The shaders get translated again on the first launch after updating.
 - Linux: the audio thread no longer keeps a CPU core busy. Waiting for the sound device, it spun instead of
   sleeping and used most of a core the whole time the game ran. It now uses under 1%, which leaves that core to
   the game on handhelds like the ROG Ally and Steam Deck.
