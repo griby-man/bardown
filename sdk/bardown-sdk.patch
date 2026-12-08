@@ -2618,3 +2618,78 @@ index 0000000..7a9107e
 +  CHECK(result.second == 1);
 +}
 +#endif
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -1166,13 +1166,14 @@
+     if (DispatchCurrentThreadUserCallback()) {
+       return WaitResult::kUserCallback;
+     }
+-    if (HasAlertableTimeoutElapsed(deadline)) {
+-      return WaitResult::kTimeout;
+-    }
++    // look before checking the deadline: a zero timeout is a poll, and has to see a handle already signaled
+     auto result = posix_wait_handle->condition().Wait(ComputeAlertableWaitTimeout(deadline));
+     if (result != WaitResult::kTimeout) {
+       return result;
+     }
++    if (HasAlertableTimeoutElapsed(deadline)) {
++      return WaitResult::kTimeout;
++    }
+   }
+ }
+ 
+@@ -1198,13 +1199,13 @@
+     if (DispatchCurrentThreadUserCallback()) {
+       return WaitResult::kUserCallback;
+     }
+-    if (HasAlertableTimeoutElapsed(deadline)) {
+-      return WaitResult::kTimeout;
+-    }
+     result = posix_wait_handle_to_wait_on->condition().Wait(ComputeAlertableWaitTimeout(deadline));
+     if (result != WaitResult::kTimeout) {
+       return result;
+     }
++    if (HasAlertableTimeoutElapsed(deadline)) {
++      return WaitResult::kTimeout;
++    }
+   }
+ }
+ 
+@@ -1230,14 +1231,14 @@
+     if (DispatchCurrentThreadUserCallback()) {
+       return std::make_pair(WaitResult::kUserCallback, 0);
+     }
+-    if (HasAlertableTimeoutElapsed(deadline)) {
+-      return std::make_pair(WaitResult::kTimeout, 0);
+-    }
+     auto result = PosixConditionBase::WaitMultiple(std::vector<PosixConditionBase*>(conditions),
+                                                    wait_all, ComputeAlertableWaitTimeout(deadline));
+     if (result.first != WaitResult::kTimeout) {
+       return result;
+     }
++    if (HasAlertableTimeoutElapsed(deadline)) {
++      return std::make_pair(WaitResult::kTimeout, 0);
++    }
+   }
+ }
+ 
+diff --git a/tests/unit/core/threading_test.cpp b/tests/unit/core/threading_test.cpp
+--- a/tests/unit/core/threading_test.cpp
++++ b/tests/unit/core/threading_test.cpp
+@@ -77,6 +77,15 @@
+   CHECK(took < std::chrono::milliseconds(500));
+ }
+ 
++TEST_CASE("an alertable zero-timeout wait sees a handle that's already signaled", "[threading]") {
++  auto a = rex::thread::Event::CreateManualResetEvent(true);
++  auto b = rex::thread::Event::CreateManualResetEvent(false);
++  rex::thread::WaitHandle* handles[] = {b.get(), a.get()};
++  CHECK(rex::thread::Wait(a.get(), true, std::chrono::milliseconds(0)) == rex::thread::WaitResult::kSuccess);
++  CHECK(rex::thread::WaitAny(handles, 2, true, std::chrono::milliseconds(0)).first ==
++        rex::thread::WaitResult::kSuccess);
++}
++
+ TEST_CASE("WaitAny returns the handle that was signaled", "[threading]") {
+   auto a = rex::thread::Event::CreateAutoResetEvent(false);
+   auto b = rex::thread::Event::CreateAutoResetEvent(true);
