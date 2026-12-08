@@ -2480,3 +2480,141 @@ diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
    // Await completion of the usage of everything before destroying anything.
    // From most likely the latest to most likely the earliest to be signaled, so
    // just one sleep will likely be needed.
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index 9ac8d15..b3e4ab3 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -411,13 +411,9 @@ class PosixConditionBase {
+         return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
+       }
+ 
+-      if (timeout == std::chrono::milliseconds::max()) {
+-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-      } else {
+-        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - now);
+-        auto sleep_time = std::min(remaining, std::chrono::milliseconds(1));
+-        std::this_thread::sleep_for(sleep_time);
+-      }
++      // until the deadline, at most 1 ms. a remaining time cast to whole ms is 0 for the whole last ms, and
++      // for all of a 1 ms wait, which turned this loop into a spin
++      std::this_thread::sleep_until(std::min(end_time, now + std::chrono::milliseconds(1)));
+     }
+   }
+ 
+@@ -1106,8 +1102,8 @@ std::chrono::milliseconds ComputeAlertableWaitTimeout(
+   if (deadline == std::chrono::steady_clock::time_point::max()) {
+     return kAlertablePollSlice;
+   }
+-  auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+-      deadline - std::chrono::steady_clock::now());
++  // rounded up: rounded down, the last ms before the deadline polls with a zero timeout
++  auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+   if (remaining <= std::chrono::milliseconds::zero()) {
+     return std::chrono::milliseconds::zero();
+   }
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index 7bd264b..0c6af88 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -10,6 +10,7 @@ add_executable(unit_tests
+     core/hash_test.cpp
+     core/stream_test.cpp
+     core/chrono_test.cpp
++    core/threading_test.cpp
+     ppc/import_function_test.cpp
+     ppc/stack_test.cpp
+     system/guest_path_test.cpp
+diff --git a/tests/unit/core/threading_test.cpp b/tests/unit/core/threading_test.cpp
+new file mode 100644
+index 0000000..7a9107e
+--- /dev/null
++++ b/tests/unit/core/threading_test.cpp
+@@ -0,0 +1,88 @@
++// waits on several handles poll on posix; these check the poll sleeps instead of spinning
++
++#include <chrono>
++#include <thread>
++
++#include <catch2/catch_test_macros.hpp>
++
++#include <rex/thread.h>
++
++#if defined(__linux__)
++#include <sys/resource.h>
++
++namespace {
++
++std::chrono::microseconds ThreadCpu() {
++  rusage usage{};
++  getrusage(RUSAGE_THREAD, &usage);
++  return std::chrono::seconds(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
++         std::chrono::microseconds(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec);
++}
++
++// cpu the calling thread burns while wait() runs, as a share of the wall time
++template <typename F>
++double BusyShare(F&& wait) {
++  const auto cpu = ThreadCpu();
++  const auto start = std::chrono::steady_clock::now();
++  wait();
++  const auto wall = std::chrono::steady_clock::now() - start;
++  return std::chrono::duration<double>(ThreadCpu() - cpu) / wall;
++}
++
++}  // namespace
++
++TEST_CASE("WaitAny on unsignaled handles sleeps rather than spins", "[threading]") {
++  auto a = rex::thread::Event::CreateAutoResetEvent(false);
++  auto b = rex::thread::Event::CreateAutoResetEvent(false);
++  rex::thread::WaitHandle* handles[] = {a.get(), b.get()};
++
++  SECTION("alertable, the way the audio worker waits") {
++    std::pair<rex::thread::WaitResult, size_t> result;
++    const double busy = BusyShare([&] {
++      result = rex::thread::WaitAny(handles, 2, true, std::chrono::milliseconds(200));
++    });
++    CHECK(result.first == rex::thread::WaitResult::kTimeout);
++    CHECK(busy < 0.25);
++  }
++
++  SECTION("a run of 1 ms alertable waits") {
++    const double busy = BusyShare([&] {
++      for (int i = 0; i < 200; ++i) rex::thread::WaitAny(handles, 2, true, std::chrono::milliseconds(1));
++    });
++    CHECK(busy < 0.25);
++  }
++
++  SECTION("a run of 1 ms waits") {
++    const double busy = BusyShare([&] {
++      for (int i = 0; i < 200; ++i) rex::thread::WaitAny(handles, 2, false, std::chrono::milliseconds(1));
++    });
++    CHECK(busy < 0.25);
++  }
++}
++
++TEST_CASE("WaitAny wakes for a handle signaled mid-wait", "[threading]") {
++  auto a = rex::thread::Event::CreateAutoResetEvent(false);
++  auto b = rex::thread::Event::CreateAutoResetEvent(false);
++  rex::thread::WaitHandle* handles[] = {a.get(), b.get()};
++  std::thread signaler([&] {
++    std::this_thread::sleep_for(std::chrono::milliseconds(20));
++    b->Set();
++  });
++  const auto start = std::chrono::steady_clock::now();
++  const auto result = rex::thread::WaitAny(handles, 2, true, std::chrono::milliseconds(2000));
++  const auto took = std::chrono::steady_clock::now() - start;
++  signaler.join();
++  CHECK(result.first == rex::thread::WaitResult::kSuccess);
++  CHECK(result.second == 1);
++  CHECK(took < std::chrono::milliseconds(500));
++}
++
++TEST_CASE("WaitAny returns the handle that was signaled", "[threading]") {
++  auto a = rex::thread::Event::CreateAutoResetEvent(false);
++  auto b = rex::thread::Event::CreateAutoResetEvent(true);
++  rex::thread::WaitHandle* handles[] = {a.get(), b.get()};
++  const auto result = rex::thread::WaitAny(handles, 2, true, std::chrono::milliseconds(200));
++  CHECK(result.first == rex::thread::WaitResult::kSuccess);
++  CHECK(result.second == 1);
++}
++#endif

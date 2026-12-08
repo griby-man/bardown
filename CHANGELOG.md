@@ -4,6 +4,9 @@ What changed, newest first. Dates are when it landed.
 
 ## Unreleased
 
+- Linux: the audio thread no longer keeps a CPU core busy. Waiting for the sound device, it spun instead of
+  sleeping and used most of a core the whole time the game ran. It now uses under 1%, which leaves that core to
+  the game on handhelds like the ROG Ally and Steam Deck.
 - No more flicker on the splash screens and menus with VRR (G-SYNC, FreeSync). The front end runs at 30
   frames a second, and a display that follows the game drops to 30 Hz, below what most panels can do; the
   driver fills in on its own and many panels flicker while it does. bardown now sends each of those frames
