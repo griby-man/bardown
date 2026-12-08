@@ -355,11 +355,13 @@ extern "C" REX_FUNC(sub_827E8B08) {
     s.worst_gap = 0;
     uint64_t draws = 0, skipped = 0;
     bardown::native::DrawStats(draws, skipped);
+    uint64_t images = 0, image_bytes = 0;
+    bardown::native::ImageMemory(images, image_bytes);
     std::lock_guard lock(s.mutex);
     REXLOG_INFO("[native] {} frames swapped; shaders made {}, {} of them translated; {} draws, {} skipped; {} "
-                "textures loaded; peak upload {} MB a frame",
+                "textures loaded; peak upload {} MB a frame; {} images held on the gpu, {} MB",
                 s.swaps, s.shaders_found + s.shaders_missing, s.shaders_found, draws, skipped,
-                bardown::native::TextureLoads(), bardown::native::TakePeakUpload() >> 20);
+                bardown::native::TextureLoads(), bardown::native::TakePeakUpload() >> 20, images, image_bytes >> 20);
   }
 }
 

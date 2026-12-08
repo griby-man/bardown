@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <string>
 #include <filesystem>
 #include <cstdio>
@@ -410,6 +411,10 @@ VkImageAspectFlags Aspect(VkFormat format) {
   }
 }
 
+namespace {
+std::atomic<uint64_t> live_images = 0, live_image_bytes = 0;
+}  // namespace
+
 bool MakeImage(Image& out, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
                uint32_t levels, VkComponentMapping swizzle, ImageKind kind) {
   auto& vk = r.vk;
@@ -431,9 +436,11 @@ bool MakeImage(Image& out, uint32_t width, uint32_t height, VkFormat format, VkI
   VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   alloc.allocationSize = req.size;
   alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  if (!Check(vk.vkAllocateMemory(vk.device, &alloc, nullptr, &out.memory), "vkAllocateMemory") ||
-      !Check(vk.vkBindImageMemory(vk.device, out.image, out.memory, 0), "vkBindImageMemory"))
-    return false;
+  if (!Check(vk.vkAllocateMemory(vk.device, &alloc, nullptr, &out.memory), "vkAllocateMemory")) return false;
+  out.bytes = req.size;
+  live_images.fetch_add(1, std::memory_order_relaxed);
+  live_image_bytes.fetch_add(req.size, std::memory_order_relaxed);
+  if (!Check(vk.vkBindImageMemory(vk.device, out.image, out.memory, 0), "vkBindImageMemory")) return false;
   VkImageViewCreateInfo view = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
   view.image = out.image;
   view.viewType = kind == ImageKind::kCube ? VK_IMAGE_VIEW_TYPE_CUBE
@@ -459,7 +466,16 @@ void FreeImage(Image& image) {
   if (image.view) vk.vkDestroyImageView(vk.device, image.view, nullptr);
   if (image.image) vk.vkDestroyImage(vk.device, image.image, nullptr);
   if (image.memory) vk.vkFreeMemory(vk.device, image.memory, nullptr);
+  if (image.bytes) {
+    live_images.fetch_sub(1, std::memory_order_relaxed);
+    live_image_bytes.fetch_sub(image.bytes, std::memory_order_relaxed);
+  }
   image = {};
+}
+
+void ImageMemory(uint64_t& count, uint64_t& bytes) {
+  count = live_images.load(std::memory_order_relaxed);
+  bytes = live_image_bytes.load(std::memory_order_relaxed);
 }
 
 VkImageView MakeView(const Image& image, VkComponentMapping swizzle) {

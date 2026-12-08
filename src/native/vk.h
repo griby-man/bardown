@@ -103,6 +103,7 @@ struct Image {
   VkFormat format = VK_FORMAT_UNDEFINED;
   uint32_t width = 0, height = 0, levels = 1, layers = 1;
   VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkDeviceSize bytes = 0;  // what MakeImage allocated for it
 };
 enum class ImageKind { k2D, k3D, kCube };
 bool MakeImage(Image& out, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
@@ -113,6 +114,8 @@ bool FlushAndRead(Image& image, std::vector<uint8_t>& out);
 // another view of a colour image, through a different swizzle
 VkImageView MakeView(const Image& image, VkComponentMapping swizzle);
 void FreeImage(Image& image);
+// images made by MakeImage and not freed yet, and their memory
+void ImageMemory(uint64_t& count, uint64_t& bytes);
 // frees it once no frame in flight can still be using it
 void RetireImage(Image& image);
 VkImageAspectFlags Aspect(VkFormat format);
